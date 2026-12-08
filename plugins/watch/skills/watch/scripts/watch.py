@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -51,16 +52,45 @@ def is_url(src):
     return bool(re.match(r"^https?://", src))
 
 
-def download(url, outdir, langs, cookies_browser):
+def find_video(outdir):
+    return next(iter(sorted(outdir.glob("video.mp4"))), None) or next(
+        (p for p in outdir.glob("video.*") if p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}),
+        None,
+    )
+
+
+def download_subs(url, outdir, langs, cookies_browser, notes):
+    """Haalt ondertitels apart op. Een fout hier (bijv. HTTP 429) stopt het script niet."""
+    wanted = [l.strip() for l in langs.split(",") if l.strip()]
+    # Elke taal los proberen, plus het originele automatische spoor (xx-orig).
+    attempts = []
+    for l in wanted:
+        attempts.append(l)
+        attempts.append(f"{l}-orig")
+    for lang in attempts:
+        if list(outdir.glob("video.*.vtt")) or list(outdir.glob("video.*.srt")):
+            return
+        cmd = ["yt-dlp", "--no-playlist", "--skip-download",
+               "--write-subs", "--write-auto-subs",
+               "--sub-langs", lang, "--sub-format", "vtt/srt/best",
+               "-o", str(outdir / "video.%(ext)s"), url]
+        if cookies_browser:
+            cmd[1:1] = ["--cookies-from-browser", cookies_browser]
+        res = run(cmd, check=False)
+        if res.returncode != 0:
+            last = (res.stderr or res.stdout).strip().splitlines()[-1:] or [""]
+            notes.append(f"Ondertitels '{lang}' niet opgehaald: {last[0][:150]}")
+            time.sleep(2)
+
+
+def download(url, outdir, langs, cookies_browser, want_subs, notes):
     need("yt-dlp", "Installeer met: pip install yt-dlp (of brew install yt-dlp)")
+    # Stap 1: alleen de video (en info). Ondertitels mogen dit niet kunnen laten mislukken.
     cmd = [
         "yt-dlp",
         "--no-playlist",
         "-f", "bv*[height<=720]+ba/b[height<=720]/b",
         "--merge-output-format", "mp4",
-        "--write-subs", "--write-auto-subs",
-        "--sub-langs", langs,
-        "--sub-format", "vtt/srt/best",
         "--write-info-json",
         "-o", str(outdir / "video.%(ext)s"),
         url,
@@ -68,11 +98,8 @@ def download(url, outdir, langs, cookies_browser):
     if cookies_browser:
         cmd[1:1] = ["--cookies-from-browser", cookies_browser]
     res = run(cmd, check=False)
-    video = next(iter(sorted(outdir.glob("video.mp4"))), None) or next(
-        (p for p in outdir.glob("video.*") if p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}),
-        None,
-    )
-    if res.returncode != 0 or video is None:
+    video = find_video(outdir)
+    if video is None:
         msg = (res.stderr or res.stdout).strip().splitlines()[-3:]
         hint = ""
         text = " ".join(msg).lower()
@@ -80,6 +107,9 @@ def download(url, outdir, langs, cookies_browser):
             hint = ("\nTip: deze video vraagt waarschijnlijk om inloggen. Draai opnieuw met "
                     "--cookies-from-browser chrome (gebruikt de login van je eigen browser).")
         sys.exit("FOUT: downloaden mislukt.\n" + "\n".join(msg) + hint)
+    # Stap 2: ondertitels apart, alleen als die gevraagd zijn.
+    if want_subs:
+        download_subs(url, outdir, langs, cookies_browser, notes)
     return video
 
 
@@ -242,7 +272,9 @@ def main():
 
     meta = {}
     if is_url(args.source):
-        video = download(args.source, outdir, args.lang, args.cookies_from_browser)
+        dl_notes = []
+        video = download(args.source, outdir, args.lang, args.cookies_from_browser,
+                         args.transcribe in ("auto", "subs"), dl_notes)
         info = next(iter(outdir.glob("video.info.json")), None)
         if info:
             try:
@@ -250,6 +282,7 @@ def main():
             except json.JSONDecodeError:
                 meta = {}
     else:
+        dl_notes = []
         video = Path(args.source).expanduser()
         if not video.exists():
             sys.exit(f"FOUT: bestand niet gevonden: {video}")
@@ -265,6 +298,7 @@ def main():
         sys.exit("FOUT: geen frames kunnen maken.")
 
     segs, notes = get_transcript(video, outdir, args.transcribe, args.lang, args.whisper_model)
+    notes = dl_notes + notes
     segs = [(t, x) for t, x in segs if start - 1 <= t <= end + 1]
     if segs:
         (outdir / "transcript.txt").write_text(
