@@ -1,0 +1,8 @@
+{
+  "name": "watch",
+  "description": "Laat Claude Code video's bekijken (YouTube, Instagram, andere links of lokale bestanden) via frames en transcript, zodat de inhoud als extra input kan dienen.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Manouk1601"
+  }
+}
