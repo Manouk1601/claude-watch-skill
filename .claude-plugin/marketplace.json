@@ -1,0 +1,14 @@
+{
+  "name": "watch-skill",
+  "description": "Skill waarmee Claude Code video's kan bekijken via frames en transcript.",
+  "owner": {
+    "name": "Manouk1601"
+  },
+  "plugins": [
+    {
+      "name": "watch",
+      "source": "./plugins/watch",
+      "description": "Laat Claude Code video's bekijken via frames en transcript."
+    }
+  ]
+}
